@@ -1170,8 +1170,8 @@ $("#bExport").addEventListener("click",()=>{
 $("#bImport").addEventListener("click",()=>$("#fImport").click());
 $("#fImport").addEventListener("change",async e=>{
   const f=e.target.files[0]; e.target.value=""; if(!f) return;
-  let d; try{ d=JSON.parse(await f.text()); }catch(err){ Store.status("err","Ese archivo no es un progreso válido"); return; }
-  if(!d||typeof d.answers!=="object"){ Store.status("err","Ese archivo no es un progreso válido"); return; }
+  let d; try{ d=JSON.parse(await f.text()); }catch(err){ Store.status("err","Ese archivo no es un progreso válido"); say("Ese archivo no es un progreso de esta app. Elige el archivo «progreso-farmacia-…json» que exportaste."); return; }
+  if(!d||typeof d.answers!=="object"){ Store.status("err","Ese archivo no es un progreso válido"); say("Ese archivo no es un progreso de esta app. Elige el archivo «progreso-farmacia-…json» que exportaste."); return; }
   const A=Store.data.answers; let nuevas=0, act=0;
   for(const [k,v] of Object.entries(d.answers)){
     if(!v||typeof v.ok!=="boolean") continue;
@@ -1188,7 +1188,7 @@ $("#fImport").addEventListener("change",async e=>{
   if(supNew.length){ Store.data.sup=Store.data.sup||{}; for(const k of supNew) Store.data.sup[k]=d.sup[k]; }
   if(planNew) window.mergePlan(d.plan,true);
   if(curNew) window.mergeCurva(d.curva,true);
-  Store.save(); refreshPil(); buildQueue(); Store.status("ok","Importado: "+(nuevas+act)+" respuestas");
+  Store.save(); if(d.aviso&&typeof d.aviso==="object"){ const a=Store.data.aviso=Store.data.aviso||{on:d.aviso.on!==false,desde:d.aviso.desde,cel:[]}; a.cel=[...new Set([...(a.cel||[]),...(d.aviso.cel||[])])]; Store.save(); } refreshPil(); buildQueue(); Store.status("ok","Importado: "+(nuevas+act)+" respuestas");
 });
 
 /* ---------- pestañas móvil y tema ---------- */
