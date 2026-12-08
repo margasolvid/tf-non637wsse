@@ -271,7 +271,7 @@ mark{background:#ffe066;color:#000;border-radius:2px}
   <button class="iconbtn hdr" id="bNov" title="Artículos modificados recientemente">🆕 Novedades legales</button>
   <span class="sp"></span>
   <button class="iconbtn hdr swapbtn" id="bSwap" aria-pressed="false" title="Cambia de sitio las preguntas y el texto de la ley (tecla M)">🎯 Modo responder</button>
-  <button class="iconbtn hdr" id="bCal" title="Calendario de estudio por días, semanas y horas hasta el examen">📅 Calendario</button>
+  <button class="iconbtn hdr" id="bCurva" title="Cuándo toca repasar cada tema y cómo lo llevas (bien, regular, mal)">🧠 Curva del olvido</button><button class="iconbtn hdr" id="bCal" title="Calendario de estudio por días, semanas y horas hasta el examen">📅 Calendario</button>
   <button class="iconbtn" id="bExport" title="Descargar un archivo con tu progreso (solo el de este navegador)">⬇ Exportar progreso</button>
   <button class="iconbtn" id="bImport" title="Cargar un archivo de progreso exportado antes; se fusiona con el actual">⬆ Importar progreso</button>
   <input type="file" id="fImport" accept=".json,application/json" hidden>
@@ -904,6 +904,87 @@ $("#center").addEventListener("click",e=>{
 });
 $("#center").addEventListener("change",e=>{ if(!e.target.closest(".exam")||!EX.qs||EX.done) return; const n=EX.qs.filter((q,i)=>(document.querySelector(`input[name="e${i}"]:checked`)||{}).value).length; const p=$("#exP"); if(p) p.textContent=`${n} de ${EX.n} respondidas`; });
 
+/* ---------- 🧠 Curva del olvido: cada tema con su próximo repaso y cómo lo llevas ----------
+   Store.data.curva = { T1:{est:"2026-12-14", rev:["2026-12-29"], niv:"b"|"r"|"m"} }
+   Intervalo de repaso según cómo lo llevas: 😟 mal 7 días · 😐 regular 15 días · 😊 bien 21 días */
+(function(){
+const IV={m:7,r:15,b:21}, NIV={b:"😊 Bien",r:"😐 Regular",m:"😟 Mal"};
+const pad=n=>String(n).padStart(2,"0");
+const isoD=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+const parseD=s=>{ const [y,m,d]=String(s).split("-").map(Number); return new Date(y,(m||1)-1,d||1); };
+const hoy=()=>isoD(new Date());
+const dias=(a,b)=>Math.round((parseD(b)-parseD(a))/864e5);
+const fmt=s=>s?parseD(s).toLocaleDateString("es-ES",{day:"numeric",month:"short"}):"—";
+const C=()=>{ Store.data.curva=Store.data.curva||{}; return Store.data.curva; };
+window.curvaIV=k=>IV[(C()[k]||{}).niv||"r"];
+
+function stats(k){
+  const A=Store.data.answers||{}; let n=0,ok=0,first=0;
+  for(const q of QS){ if(q.tema!==k) continue; const a=A[q.id]; if(!a) continue; n++; if(a.ok) ok++; if(a.t&&(!first||a.t<first)) first=a.t; }
+  return {n,ok,tot:QS.filter(q=>q.tema===k).length,first};
+}
+function estado(k){
+  const c=C()[k]||{}; const s=stats(k);
+  let est=c.est||null;
+  if(!est && s.n>=20 && s.first) est=isoD(new Date(s.first));     // 20 preguntas respondidas: cuenta como estudiado
+  if(!est) return {k,c,s,est:null,ult:null,prox:null,falta:null};
+  const ult=(c.rev&&c.rev.length)?c.rev[c.rev.length-1]:est;
+  const prox=isoD(new Date(parseD(ult).getTime()+IV[c.niv||"r"]*864e5));
+  return {k,c,s,est,ult,prox,falta:dias(hoy(),prox)};
+}
+function fila(e){
+  const k=e.k, pct=e.s.n?Math.round(100*e.s.ok/e.s.n):null;
+  const sem = !e.est ? `<span class="b" style="background:var(--soft)">⚪ Sin empezar</span>`
+    : e.falta<=0 ? `<span class="b" style="background:var(--ko-bg);color:var(--ko)">🔴 Toca repasar${e.falta<0?" (hace "+(-e.falta)+" días)":" hoy"}</span>`
+    : e.falta<=3 ? `<span class="b" style="background:var(--warn-bg);color:var(--warn)">🟡 En ${e.falta} día${e.falta>1?"s":""}</span>`
+    : `<span class="b" style="background:var(--ok-bg);color:var(--ok)">🟢 En ${e.falta} días</span>`;
+  const niv=(e.c.niv)||"";
+  const nb=v=>`<button class="btn${niv===v?" primary":""}" data-cv-niv="${k}|${v}" title="Repasar cada ${IV[v]} días">${NIV[v]}</button>`;
+  return `<tr><td><b>${esc(k)}</b> · ${esc((TEMAS[k]||"").replace(/^\S+ · /,"").slice(0,80))}<div class="sub">${sem} · estudiado ${fmt(e.est)} · último repaso ${fmt(e.ult)} · próximo ${fmt(e.prox)}${e.c.rev&&e.c.rev.length?" · "+e.c.rev.length+" repasos":""}</div>
+    <div class="sub">${e.s.n?`${e.s.n} de ${e.s.tot} preguntas respondidas · <b>${pct} % de aciertos</b>`:`${e.s.tot} preguntas, ninguna respondida`}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px">${nb("b")}${nb("r")}${nb("m")}
+    <button class="btn" data-cv-go="${k}">📝 Practicar el tema</button><button class="btn" data-cv-fail="${k}">❌ Sus falladas</button>
+    ${e.est?`<button class="btn" data-cv-rev="${k}">✔ Lo he repasado hoy</button>`:`<button class="btn" data-cv-est="${k}">✔ Lo he estudiado hoy</button>`}
+    ${e.est?`<button class="btn" data-cv-undo="${k}" title="Quitar el último repaso o el estudiado">↩ Deshacer</button>`:""}</div></td></tr>`;
+}
+window.showCurva=function(){
+  try{ clearInterval(EX.tick); EX.qs=null; }catch(e){}
+  const L=Object.keys(TEMAS).map(estado);
+  const toca=L.filter(e=>e.est&&e.falta<=0).sort((a,b)=>a.falta-b.falta);
+  const pronto=L.filter(e=>e.est&&e.falta>0).sort((a,b)=>a.falta-b.falta);
+  const no=L.filter(e=>!e.est);
+  const sec=(t,arr)=>arr.length?`<h4 class="cwh">${t} (${arr.length})</h4><table><tbody>${arr.map(fila).join("")}</tbody></table>`:"";
+  $("#center").innerHTML=`<div class="rank"><h3>🧠 Curva del olvido</h3>
+  <p class="stats">Lo que no se repasa se olvida. Cada tema que estudias se repasa a los <b>15 días</b> y después cada 15 días. Marca cómo lo llevas y la app ajusta el repaso: <b>😟 Mal</b> = cada 7 días · <b>😐 Regular</b> = cada 15 · <b>😊 Bien</b> = cada 21. Un tema cuenta como estudiado cuando pulsas «Lo he estudiado hoy» o cuando llevas 20 preguntas suyas respondidas. Esto también lo usa el 📅 Calendario.</p>
+  ${toca.length?"":`<p class="note">✅ Hoy no te toca repasar ningún tema.</p>`}
+  ${sec("🔴 Toca repasar",toca)}${sec("Próximos repasos",pronto)}${sec("Sin empezar",no)}</div>`;
+  $("#center").scrollTop=0; showTab("art");
+};
+document.addEventListener("click",ev=>{
+  const b=ev.target.closest("[data-cv-niv],[data-cv-go],[data-cv-fail],[data-cv-rev],[data-cv-est],[data-cv-undo]"); if(!b) return;
+  const c=C();
+  if(b.dataset.cvNiv){ const [k,v]=b.dataset.cvNiv.split("|"); c[k]=c[k]||{}; c[k].niv=v; if(!c[k].est){ const e=estado(k); c[k].est=e.est||hoy(); } }
+  else if(b.dataset.cvEst){ const k=b.dataset.cvEst; c[k]=c[k]||{}; c[k].est=hoy(); }
+  else if(b.dataset.cvRev){ const k=b.dataset.cvRev; c[k]=c[k]||{}; if(!c[k].est) c[k].est=estado(k).est||hoy(); c[k].rev=(c[k].rev||[]).filter(d=>d!==hoy()).concat(hoy()); }
+  else if(b.dataset.cvUndo){ const k=b.dataset.cvUndo; const x=c[k]||{}; if(x.rev&&x.rev.length) x.rev.pop(); else { delete x.est; } c[k]=x; }
+  else { const k=b.dataset.cvGo||b.dataset.cvFail;
+    $("#fbank").value="all"; $("#ftopic").value=TEMAS[k]; $("#fstat").value=b.dataset.cvFail?"fail":"all"; $("#fart").checked=false; $("#fexam").value="all"; $("#fsrc").value="all"; $("#ford").value="rnd";
+    buildQueue(); return showTab("q"); }
+  c.t=Date.now(); Store.save(); const y=$("#center").scrollTop; showCurva(); $("#center").scrollTop=y;
+});
+window.mergeCurva=function(inc,apply){
+  if(!inc||typeof inc!=="object") return false; const c=C(); let ch=false;
+  for(const [k,v] of Object.entries(inc)){ if(k==="t"||!v||typeof v!=="object") continue;
+    const m=c[k]||{}; const revs=[...new Set([...(m.rev||[]),...(v.rev||[])])].sort();
+    const est=[m.est,v.est].filter(Boolean).sort()[0];
+    const niv=((inc.t||0)>(c.t||0)?v.niv:m.niv)||m.niv||v.niv;
+    if(revs.length!==(m.rev||[]).length||est!==m.est||niv!==m.niv){ ch=true; if(apply){ c[k]={est,rev:revs,niv}; } } }
+  return ch;
+};
+$("#bCurva").addEventListener("click",showCurva);
+if(location.hash==="#curva") showCurva();
+})();
+
 /* ---------- exportar / importar progreso ---------- */
 function ask(m){ const t=Date.now(); let r; try{ r=confirm(m); }catch(e){ return true; } return r||Date.now()-t<40; }
 function say(m){ try{ alert(m); }catch(e){} }
@@ -929,14 +1010,16 @@ $("#fImport").addEventListener("change",async e=>{
     if(!A[k]){ nuevas++; } else if((v.t||0)>(A[k].t||0)){ act++; } else continue;
   }
   const planNew = window.mergePlan ? window.mergePlan(d.plan,false) : false;
+  const curNew = window.mergeCurva ? window.mergeCurva(d.curva,false) : false;
   const mine=new Set((Store.data.exams||[]).map(x=>x.t)); const exNew=(d.exams||[]).filter(x=>x&&x.t&&!mine.has(x.t));
   const supNew=Object.keys(d.sup||{}).filter(k=>!(Store.data.sup||{})[k]);
-  if(!nuevas&&!act&&!planNew&&!exNew.length&&!supNew.length){ alert("No hay nada nuevo en ese archivo: tu progreso ya está al día."); return; }
+  if(!nuevas&&!act&&!planNew&&!curNew&&!exNew.length&&!supNew.length){ alert("No hay nada nuevo en ese archivo: tu progreso ya está al día."); return; }
   if(!ask("Se añadirán "+nuevas+" respuestas nuevas y se actualizarán "+act+" con un intento más reciente."+(exNew.length?"\nTambién "+exNew.length+" exámenes hechos.":"")+(supNew.length?"\nY "+supNew.length+" respuestas a supuestos prácticos.":"")+(planNew?"\nTambién se añadirá lo marcado en el calendario de estudio.":"")+"\nNo se borra nada de tu progreso actual. ¿Continuar?")) return;
   for(const [k,v] of Object.entries(d.answers)){ if(v&&typeof v.ok==="boolean"&&(!A[k]||(v.t||0)>(A[k].t||0))) A[k]=v; }
   if(exNew.length){ Store.data.exams=(Store.data.exams||[]).concat(exNew).sort((a,b)=>a.t-b.t); }
   if(supNew.length){ Store.data.sup=Store.data.sup||{}; for(const k of supNew) Store.data.sup[k]=d.sup[k]; }
   if(planNew) window.mergePlan(d.plan,true);
+  if(curNew) window.mergeCurva(d.curva,true);
   Store.save(); refreshPil(); buildQueue(); Store.status("ok","Importado: "+(nuevas+act)+" respuestas");
 });
 
@@ -1075,12 +1158,12 @@ function build(){
   const n1=Math.max(1,Math.round(base.length*0.55));
   const p1=base.slice(0,n1), p2=base.slice(n1);
   p1.forEach(x=>x.phase=1); p2.forEach(x=>x.phase=2); p3.forEach(x=>x.phase=3); last.phase=4;
-  // curva del olvido: cada tema estudiado se repasa a los 15 días y después cada 15 días (hasta 3 temas por día de estudio)
+  // curva del olvido: cada tema estudiado se repasa cada 15 días (7 si lo marcas «mal», 21 si «bien» en 🧠 Curva del olvido) (hasta 3 temas por día de estudio)
   const studied={}, lastRev={}, failR=failRates();
   const weekKey=d=>iso(addDays(d,-dow(d)));
   const review=day=>{
     if(day.phase===4) return;
-    const due=Object.keys(studied).filter(k=>{ const ref=lastRev[k]||studied[k]; return (parse(day.date)-parse(ref))/864e5>=15; });
+    const due=Object.keys(studied).filter(k=>{ const ref=lastRev[k]||studied[k]; return (parse(day.date)-parse(ref))/864e5>=(window.curvaIV?window.curvaIV(k):15); });
     if(!due.length) return;
     due.sort((a,b)=>((lastRev[a]||studied[a])<(lastRev[b]||studied[b])?-1:(lastRev[a]||studied[a])>(lastRev[b]||studied[b])?1:(failR[b]||0)-(failR[a]||0)));
     const sel=due.slice(0,3); sel.forEach(k=>lastRev[k]=day.date);
