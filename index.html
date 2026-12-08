@@ -252,6 +252,7 @@ mark{background:#ffe066;color:#000;border-radius:2px}
   main.swap:not(.mod) .qtext{font-size:17px;margin-bottom:12px}
   main.swap:not(.mod) .opt{font-size:15.5px;padding:9px 12px;margin-bottom:7px}
 }
+.avbox{border:2px solid #f59e0b;border-radius:12px;padding:10px 14px;margin:12px 0;background:var(--panel)}.avtop{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}.avsw{cursor:pointer;font-weight:600}.avhoy{margin:8px 0;padding:8px 10px;border-radius:8px;font-size:16px;font-weight:600}.avhoy.si{background:#e8f5e9;color:#1b5e20}.avhoy.no{background:#ffebee;color:#b71c1c}.avdias{margin:6px 0;font-size:13px}.avd{display:inline-block;text-align:center;margin:0 3px;padding:2px 6px;border-radius:6px;font-size:12px}.avd b{display:block}.avd.si{background:#c8e6c9;color:#1b5e20}.avd.no{background:#ffcdd2;color:#b71c1c}.avbtns{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.avpop{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center;overflow:hidden}.avcard{background:var(--panel,#fff);color:var(--ink,#222);border-radius:16px;padding:22px 26px;max-width:420px;width:90%;text-align:center;box-shadow:0 10px 40px rgba(0,0,0,.4);position:relative;z-index:2}.avcard h3{margin:6px 0 10px;font-size:24px}.avpop.vaga .avcard{border:4px solid #e53935}.avpop.fiesta .avcard{border:4px solid #fbbf24}.avconf{position:absolute;top:-40px;font-style:normal;font-size:26px;animation:avfall 3.2s linear forwards;z-index:1}@keyframes avfall{to{transform:translateY(110vh) rotate(540deg)}}
 .memo{padding:14px 18px}.memo .mi{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:10px 0;background:var(--panel)}
 .memo .dato{margin:6px 0;font-size:14px;line-height:1.5}
 .memo .regla{margin:6px 0;padding:8px 10px;border-radius:8px;background:var(--accent-soft);line-height:1.5}
@@ -1031,6 +1032,127 @@ document.addEventListener("click",e=>{
 $("#bMemo").addEventListener("click",()=>window.showMemos());
 })();
 
+/* ---------- 🔔 Aviso diario de las 20:00, 🎉 canción cada 5 temas y «¡estás vaga!» si pasa una semana sin terminar ningún tema ----------
+   Store.data.aviso = { on:true, desde:"2026-12-08", cel:[5,10], visto:"2026-12-08", vaga:"2026-12-08" } */
+(function(){
+const pad=n=>String(n).padStart(2,"0");
+const isoD=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+const parseD=s=>{ const [y,m,d]=String(s).split("-").map(Number); return new Date(y,(m||1)-1,d||1); };
+const hoy=()=>isoD(new Date());
+const dias=(a,b)=>Math.round((parseD(b)-parseD(a))/864e5);
+const AV=()=>{ if(!Store.data.aviso) Store.data.aviso={on:true,desde:hoy(),cel:[]}; const a=Store.data.aviso; a.cel=a.cel||[]; a.desde=a.desde||hoy(); return a; };
+
+// lo hecho en un día: preguntas respondidas, tareas del calendario marcadas y exámenes
+function hecho(dia){
+  let q=0,t=0,e=0;
+  for(const v of Object.values(Store.data.answers||{})) if(v&&v.t&&isoD(new Date(v.t))===dia) q++;
+  const p=Store.data.plan; if(p&&p.done) for(const v of Object.values(p.done)) if(typeof v==="number"&&isoD(new Date(v))===dia) t++;
+  for(const x of (Store.data.exams||[])) if(x.t&&isoD(new Date(x.t))===dia) e++;
+  return {q,t,e,algo:q+t+e>0};
+}
+// temas terminados: «📝 Preguntas del Tema» marcada en el calendario o tema estudiado en la curva del olvido
+function temas(){
+  const r={}; const p=Store.data.plan;
+  if(p&&p.done) for(const [k,v] of Object.entries(p.done)) if(k.startsWith("temaq:")) r[k.slice(6)]=isoD(new Date(typeof v==="number"?v:Date.now()));
+  for(const [k,c] of Object.entries(Store.data.curva||{})) if(c&&c.est&&(!r[k]||c.est<r[k])) r[k]=c.est;
+  return r;
+}
+function semana(){
+  const T=temas(), fechas=Object.values(T).sort(), ult=fechas[fechas.length-1]||null;
+  const ref=[ult,AV().desde,(Store.data.plan||{}).start].filter(Boolean).filter(f=>f<=hoy()).sort().pop()||hoy();
+  return {n:Object.keys(T).length, ult, sin:dias(ref,hoy())};
+}
+function txt(h){ if(!h.algo) return "❌ Hoy todavía no has hecho nada."; const p=[]; if(h.q) p.push(h.q+" pregunta"+(h.q>1?"s":"")); if(h.t) p.push(h.t+" tarea"+(h.t>1?"s":"")+" del calendario"); if(h.e) p.push(h.e+" examen"+(h.e>1?"es":"")); return "✅ Hoy llevas "+p.join(", ")+". ¡Muy bien!"; }
+
+/* ---- sonido y voz ---- */
+let AC=null;
+function nota(f,t0,d,vol){ const o=AC.createOscillator(), g=AC.createGain(); o.type="triangle"; o.frequency.value=f; g.gain.setValueAtTime(0,t0); g.gain.linearRampToValueAtTime(vol||.22,t0+.02); g.gain.exponentialRampToValueAtTime(.001,t0+d); o.connect(g).connect(AC.destination); o.start(t0); o.stop(t0+d+.05); }
+function melodia(M){ try{ AC=AC||new (window.AudioContext||window.webkitAudioContext)(); if(AC.state==="suspended") AC.resume(); let t=AC.currentTime+.05; for(const [f,d] of M){ if(f) nota(f,t,d*.95); t+=d; } return t-AC.currentTime; }catch(e){ return 0; } }
+function voz(frases,rate,pitch){ try{ const s=window.speechSynthesis; if(!s) return; s.cancel(); const v=s.getVoices().find(x=>/^es[-_]ES/i.test(x.lang))||s.getVoices().find(x=>/^es/i.test(x.lang));
+  for(const f of frases){ const u=new SpeechSynthesisUtterance(f); u.lang="es-ES"; if(v) u.voice=v; u.rate=rate||1; u.pitch=pitch||1.2; s.speak(u); } }catch(e){} }
+// melodía propia de felicitación (do mayor, alegre)
+const C5=523.25,D5=587.33,E5=659.25,F5=698.46,G5=783.99,A5=880,B5=987.77,C6=1046.5;
+const FELIZ=[[G5,.18],[G5,.18],[C6,.36],[B5,.18],[A5,.18],[G5,.36],[E5,.18],[F5,.18],[G5,.36],[0,.12],[A5,.18],[G5,.18],[F5,.18],[E5,.18],[D5,.36],[G5,.18],[C6,.7]];
+function cancion(n){
+  const dur=melodia(FELIZ);
+  setTimeout(()=>{ voz([`¡Felicidades, Raquel!`,`Ya llevas ${n} temas.`,`¡Ahí está tu futuro!`],.95,1.35); },dur*1000+150);
+  setTimeout(()=>melodia(FELIZ),dur*1000+5200);
+}
+function vagaSon(){ melodia([[392,.25],[330,.25],[262,.5]]); setTimeout(()=>voz(["¡Raquel! Llevas una semana sin terminar ningún tema.","¡Estás vaga! ¡Empieza ya!"],1,1.1),900); }
+
+/* ---- ventana emergente ---- */
+function pop(html,cls){
+  const o=document.createElement("div"); o.className="avpop "+(cls||"");
+  o.innerHTML=`<div class="avcard">${html}<div style="margin-top:14px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap"><button class="btn primary" data-avx="cal">📅 Ir al calendario</button><button class="btn" data-avx="x">Cerrar</button></div></div>`;
+  o.addEventListener("click",e=>{ const b=e.target.closest("[data-avx]"); if(!b&&e.target!==o) return; if(b&&b.dataset.avx==="cal"&&window.showCalendar) window.showCalendar(); o.remove(); });
+  document.body.appendChild(o);
+  if(cls==="fiesta"){ for(let i=0;i<70;i++){ const c=document.createElement("i"); c.className="avconf"; c.textContent=["🎉","🎊","⭐","💊","🌟"][i%5]; c.style.left=Math.random()*100+"%"; c.style.animationDelay=(Math.random()*1.5)+"s"; o.appendChild(c); } }
+}
+function noti(t,b){ try{ if("Notification" in window && Notification.permission==="granted") new Notification(t,{body:b}); }catch(e){} }
+
+/* ---- comprobaciones ---- */
+function celebrar(force){
+  const a=AV(), n=Object.keys(temas()).length, hito=Math.floor(n/5)*5;
+  if(!force && (!hito || a.cel.includes(hito))) return false;
+  if(!force){ a.cel.push(hito); Store.save(); }
+  const m=force?Math.max(5,hito):hito;
+  pop(`<div style="font-size:54px">🎉</div><h3>¡Felicidades, Raquel!</h3><p>Ya llevas <b>${m} temas</b> terminados.</p><p style="font-size:20px"><b>¡Ahí está tu futuro!</b> 🌟</p>`,"fiesta");
+  cancion(m); return true;
+}
+function vaga(force){
+  const a=AV(), s=semana();
+  if(!force && (!a.on || s.sin<7 || a.vaga===hoy())) return false;
+  if(!force){ a.vaga=hoy(); Store.save(); }
+  pop(`<div style="font-size:54px">😤</div><h3>¡Estás vaga! ¡Empieza ya!</h3><p>${s.ult?`Tu último tema terminado fue hace <b>${dias(s.ult,hoy())} días</b>.`:`Llevas <b>${Math.max(7,s.sin)} días</b> y aún no has terminado ningún tema.`}</p><p>Abre el calendario y haz hoy lo que toca. 💪</p>`,"vaga");
+  vagaSon(); noti("¡Estás vaga! ¡Empieza ya!","Llevas una semana sin terminar ningún tema."); return true;
+}
+function veinte(force){
+  const a=AV(); if(!force && (!a.on || new Date().getHours()<20 || a.visto===hoy())) return false;
+  if(!force){ a.visto=hoy(); Store.save(); }
+  const h=hecho(hoy());
+  pop(`<div style="font-size:54px">${h.algo?"👏":"🔔"}</div><h3>Aviso de las 20:00</h3><p style="font-size:17px">${txt(h)}</p>${h.algo?"":"<p>Aún estás a tiempo: haz aunque sean 20 preguntas. 💪</p>"}`, h.algo?"":"vaga");
+  if(!h.algo) melodia([[523,.2],[659,.2],[523,.3]]);
+  noti("Aviso de las 20:00",txt(h)); return true;
+}
+function check(){ if(!Store||!Store.data) return; if(celebrar()) return; if(vaga()) return; veinte(); }
+
+/* ---- recuadro dentro del calendario ---- */
+function ultimos(){ const r=[]; for(let i=6;i>=0;i--){ const d=new Date(); d.setDate(d.getDate()-i); const k=isoD(d), h=hecho(k); r.push(`<span class="avd ${h.algo?"si":"no"}" title="${k}: ${h.q} preguntas, ${h.t} tareas">${d.toLocaleDateString("es-ES",{weekday:"short"}).slice(0,2)}<b>${h.algo?"✔":"✘"}</b></span>`); } return r.join(""); }
+window.avisoHTML=function(){
+  const a=AV(), h=hecho(hoy()), s=semana(), n=s.n, falta=5-(n%5);
+  const perm=("Notification" in window)?Notification.permission:"no";
+  return `<div class="avbox cal-noprint" id="avbox">
+    <div class="avtop"><b>🔔 Aviso diario de las 20:00</b><label class="avsw"><input type="checkbox" data-av="on" ${a.on?"checked":""}> ${a.on?"Activado":"Desactivado"}</label></div>
+    <div class="avhoy ${h.algo?"si":"no"}">${txt(h)}</div>
+    <div class="avdias">Últimos 7 días: ${ultimos()}</div>
+    <div class="cs">🎉 Temas terminados: <b>${n}</b> de 18 · ${n>=18?"¡Todos!":`te faltan ${falta} para la próxima canción de felicidades`} · ${s.sin>=7?"<b style='color:#c62828'>¡llevas una semana sin terminar ningún tema!</b>":`días sin terminar un tema: ${s.sin} (a los 7 te aviso)`}</div>
+    <div class="cs" style="margin-top:4px">Un tema cuenta como terminado cuando marcas «📝 Preguntas del Tema» en el calendario. A las 20:00, con la app abierta (o al abrirla después), te digo si hoy has hecho algo.</div>
+    <div class="avbtns">${perm==="default"?`<button class="btn" data-av="perm">🔔 Permitir avisos del navegador</button>`:""}<button class="btn" data-av="ics" title="Pone un recordatorio diario a las 20:00 en el calendario del móvil; al tocarlo se abre la app y te dice si has hecho algo">📲 Añadir el aviso a mi calendario del móvil</button><button class="btn" data-av="t20">Probar aviso 20:00</button><button class="btn" data-av="tcel">Probar canción 🎉</button><button class="btn" data-av="tvag">Probar «¡estás vaga!»</button></div>
+  </div>`;
+};
+function ics(){
+  const url=location.href.split("#")[0]+"#calendario", d=new Date(), st=isoD(d).replace(/-/g,"")+"T200000";
+  const s=["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//estudio//farmacia//ES","BEGIN:VEVENT","UID:aviso20-"+Date.now()+"@farmacia","DTSTAMP:"+new Date().toISOString().replace(/[-:]/g,"").slice(0,15)+"Z",
+    "DTSTART:"+st,"DURATION:PT15M","RRULE:FREQ=DAILY","SUMMARY:📚 ¿Has estudiado hoy? Técnico/a en Farmacia","DESCRIPTION:Abre la app y mira si hoy has hecho algo: "+url,"URL:"+url,
+    "BEGIN:VALARM","ACTION:DISPLAY","DESCRIPTION:¿Has estudiado hoy?","TRIGGER:PT0M","END:VALARM","END:VEVENT","END:VCALENDAR"].join("\r\n");
+  const b=new Blob([s],{type:"text/calendar"}), A=document.createElement("a"); A.href=URL.createObjectURL(b); A.download="aviso_estudio_20h.ics"; document.body.appendChild(A); A.click(); A.remove();
+}
+function repinta(){ const b=document.getElementById("avbox"); if(b) b.outerHTML=window.avisoHTML(); }
+document.addEventListener("change",e=>{ const c=e.target.closest('[data-av="on"]'); if(!c) return; const a=AV(); a.on=c.checked; if(a.on){ a.desde=hoy(); } Store.save(); repinta(); });
+document.addEventListener("click",e=>{
+  const b=e.target.closest("button[data-av]"); if(!b) return; const k=b.dataset.av;
+  if(k==="perm"){ try{ Notification.requestPermission().then(repinta); }catch(err){} }
+  else if(k==="ics") ics();
+  else if(k==="t20") veinte(true);
+  else if(k==="tcel") celebrar(true);
+  else if(k==="tvag") vaga(true);
+});
+// al marcar una tarea del calendario puede caer el 5.º tema: se comprueba enseguida
+document.addEventListener("change",e=>{ if(e.target.closest("[data-cal-done]")) setTimeout(()=>{ celebrar(); repinta(); },50); });
+window.addEventListener("load",()=>setTimeout(check,1500));
+setInterval(check,60000);
+})();
+
 /* ---------- exportar / importar progreso ---------- */
 function ask(m){ const t=Date.now(); let r; try{ r=confirm(m); }catch(e){ return true; } return r||Date.now()-t<40; }
 function say(m){ try{ alert(m); }catch(e){} }
@@ -1305,7 +1427,7 @@ function render(){
   }
   box.innerHTML=`<div class="rank cal"><h3>📅 Calendario de estudio</h3>
     <p class="stats">Del ${fmtDay(R.start)} al examen del ${fmtDay(R.exam)}.${R.prevDone?` Llevas ${R.prevDone} tareas hechas antes de replanificar.`:""}</p>
-    ${form}${summary}${warn}${tabs}${body}</div>`;
+    ${form}${window.avisoHTML?window.avisoHTML():""}${summary}${warn}${tabs}${body}</div>`;
 }
 function readForm(){
   const p=plan(); p.start=$("#calStart").value||p.start; p.exam=$("#calExam").value||"";
